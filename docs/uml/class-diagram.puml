@@ -1,0 +1,131 @@
+@startuml OrderFlow_ClassDiagram
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam linetype ortho
+
+title OrderFlow - Diagrama de Classes com Padrões Integrados
+
+package "application" {
+    class OrderService {
+        - orderRepository : OrderRepository
+        - shippingStrategies : Map<ShippingType, ShippingStrategy>
+        - discountStrategies : Map<String, DiscountStrategy>
+        - paymentGateways : Map<PaymentMethod, PaymentGateway>
+        + simulateQuote(...) : QuotePreview
+        + createOrder(cmd : CreateOrderCommand) : Order
+        + payOrder(orderId : String, method : PaymentMethod, credential : String) : PaymentResult
+        + shipOrder(orderId : String) : Order
+        + cancelOrder(orderId : String, reason : String) : Order
+    }
+}
+
+package "domain.model [Padrão Criacional: BUILDER]" #EEF6FF {
+    class Order {
+        - id : String
+        - customer : Customer
+        - shippingAddress : Address
+        - items : List<OrderItem>
+        - shippingQuote : ShippingQuote
+        - discountQuote : DiscountQuote
+        - totalAmount : BigDecimal
+        - status : OrderStatus
+        + {static} builder() : Order.Builder
+        + markAsPaid(...) : void
+        + markPaymentFailed(...) : void
+        + markAsShipped(trackingCode : String) : void
+        + cancel(reason : String, refundId : String) : void
+    }
+
+    class "Order.Builder" as OrderBuilder <<Criacional: Builder>> {
+        + customer(c : Customer) : Builder
+        + shippingAddress(a : Address) : Builder
+        + addItem(i : OrderItem) : Builder
+        + shippingStrategy(s : ShippingStrategy) : Builder
+        + discountStrategy(d : DiscountStrategy, code : String) : Builder
+        + withGiftWrap(msg : String) : Builder
+        + deliveryNotes(notes : String) : Builder
+        + build() : Order
+    }
+}
+
+package "domain.strategy [Padrão Comportamental: STRATEGY]" #F3EEFF {
+    interface ShippingStrategy <<Comportamental: Strategy>> {
+        + type() : ShippingType
+        + calculate(items, destination, subtotal) : ShippingQuote
+    }
+    class PacShippingStrategy
+    class SedexShippingStrategy
+    class StorePickupStrategy
+
+    interface DiscountStrategy <<Comportamental: Strategy>> {
+        + calculateDiscount(subtotal, items) : DiscountQuote
+    }
+    class NoDiscountStrategy
+    class PercentageCouponStrategy
+    class ProgressiveVolumeDiscountStrategy
+}
+
+package "domain.gateway & infrastructure.payment [Padrão Estrutural: ADAPTER]" #EEFFF5 {
+    interface PaymentGateway <<Estrutural: Target>> {
+        + providerName() : String
+        + charge(req : PaymentRequest) : PaymentResult
+        + refund(txId : String, amount : BigDecimal) : RefundResult
+    }
+
+    class StripePaymentAdapter <<Estrutural: Adapter>> {
+        - stripeSdk : StripeSdkClient
+        + charge(req : PaymentRequest) : PaymentResult
+        + refund(txId : String, amount : BigDecimal) : RefundResult
+    }
+    class MercadoPagoPaymentAdapter <<Estrutural: Adapter>> {
+        - mercadoPagoSdk : MercadoPagoSdkClient
+        + charge(req : PaymentRequest) : PaymentResult
+        + refund(txId : String, amount : BigDecimal) : RefundResult
+    }
+    class PayPalPaymentAdapter <<Estrutural: Adapter>> {
+        - payPalSdk : PayPalSdkClient
+        + charge(req : PaymentRequest) : PaymentResult
+        + refund(txId : String, amount : BigDecimal) : RefundResult
+    }
+
+    class StripeSdkClient <<Adaptee Externo>> {
+        + createCharge(token, amountInCents, currency, key)
+        + createRefund(chargeId, amountInCents)
+    }
+    class MercadoPagoSdkClient <<Adaptee Externo>> {
+        + executarCobrancaPix(valorReais, cpf, ref)
+        + solicitarDevolucaoPix(codigo, valorReais)
+    }
+    class PayPalSdkClient <<Adaptee Externo>> {
+        + captureOrder(formattedAmount, currency, email, ref)
+        + refundCapture(txId, formattedAmount, currency)
+    }
+}
+
+OrderBuilder ..> Order : valida e cria
+OrderBuilder --> ShippingStrategy : calcula frete
+OrderBuilder --> DiscountStrategy : calcula desconto
+
+OrderService ..> OrderBuilder : utiliza
+OrderService --> ShippingStrategy
+OrderService --> DiscountStrategy
+OrderService --> PaymentGateway
+
+ShippingStrategy <|.. PacShippingStrategy
+ShippingStrategy <|.. SedexShippingStrategy
+ShippingStrategy <|.. StorePickupStrategy
+
+DiscountStrategy <|.. NoDiscountStrategy
+DiscountStrategy <|.. PercentageCouponStrategy
+DiscountStrategy <|.. ProgressiveVolumeDiscountStrategy
+
+PaymentGateway <|.. StripePaymentAdapter
+PaymentGateway <|.. MercadoPagoPaymentAdapter
+PaymentGateway <|.. PayPalPaymentAdapter
+
+StripePaymentAdapter --> StripeSdkClient : adapta
+MercadoPagoPaymentAdapter --> MercadoPagoSdkClient : adapta
+PayPalPaymentAdapter --> PayPalSdkClient : adapta
+
+@enduml
